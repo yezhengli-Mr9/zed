@@ -6077,17 +6077,17 @@ async fn test_working_filter_preserves_collapsed_groups(cx: &mut TestAppContext)
     let (multi_workspace, cx) =
         cx.add_window_view(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
     let (sidebar, panel) = setup_sidebar_with_agent_panel(&multi_workspace, cx);
-    open_thread_with_connection(&panel, StubAgentConnection::new(), cx);
+    let connection = StubAgentConnection::new();
+    open_thread_with_connection(&panel, connection.clone(), cx);
     send_message(&panel, cx);
     let running_session = active_session_id(&panel, cx);
     save_test_thread_metadata(&running_session, &project, cx).await;
     let running_thread = panel.read_with(cx, |panel, cx| panel.active_agent_thread(cx).unwrap());
 
-    let idle_connection = StubAgentConnection::new();
-    open_thread_with_connection(&panel, idle_connection.clone(), cx);
+    open_thread_with_connection(&panel, connection.clone(), cx);
     send_message(&panel, cx);
     let idle_session = active_session_id(&panel, cx);
-    idle_connection.end_turn(idle_session.clone(), acp_v1::StopReason::EndTurn);
+    connection.end_turn(idle_session.clone(), acp_v1::StopReason::EndTurn);
     cx.run_until_parked();
     save_test_thread_metadata(&idle_session, &project, cx).await;
     save_named_thread_metadata("unloaded", "Saved thread", &project, cx).await;
@@ -6106,8 +6106,9 @@ async fn test_working_filter_preserves_collapsed_groups(cx: &mut TestAppContext)
 
     sidebar.update(cx, |sidebar, cx| sidebar.toggle_in_progress_only(cx));
     cx.run_until_parked();
+    let entries = visible_entries_as_strings(&sidebar, cx);
+    assert_eq!(entries.len(), 2, "{entries:?}");
     sidebar.read_with(cx, |sidebar, _cx| {
-        assert_eq!(sidebar.contents.entries.len(), 2);
         assert!(matches!(
             &sidebar.contents.entries[1],
             ListEntry::Thread(thread)
