@@ -1,0 +1,38 @@
+name: Session discovery validation
+on:
+  push:
+    branches: [validate/agent-thread-discovery]
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Feature branch to validate
+        default: feat/agent-thread-request-discovery
+        required: true
+permissions:
+  contents: read
+jobs:
+  sidebar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_BUILD_JOBS: "2"
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          ref: ${{ inputs.source_ref || 'feat/agent-thread-request-discovery' }}
+      - name: Record source commit
+        run: git log -1 --format=%H
+      - name: Install Linux build dependencies
+        run: ./script/linux
+      - name: Check sidebar formatting
+        run: cargo fmt -p sidebar -- --check
+      - name: Test sidebar search
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p sidebar --lib sidebar_tests::test_search
+      - name: Test working and waiting filter
+        run: cargo test --locked -p sidebar --lib sidebar_tests::test_working_filter
+      - name: Check tracked file hygiene
+        run: git diff --exit-code
