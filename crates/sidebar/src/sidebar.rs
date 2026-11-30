@@ -8450,67 +8450,68 @@ fn all_thread_infos_for_workspace(
         return None.into_iter().flatten();
     };
     let agent_panel = agent_panel.read(cx);
-    let threads = agent_panel
-        .conversation_views()
-        .into_iter()
-        .filter_map(move |conversation_view| {
-            let is_waiting_for_input = conversation_view
-                .read(cx)
-                .root_thread_is_waiting_for_input(cx);
-            let conversation_thread_id = conversation_view.read(cx).parent_id();
-            let thread_view = conversation_view.read(cx).root_thread_view()?;
-            let thread_view_ref = thread_view.read(cx);
-            let thread = thread_view_ref.thread.read(cx);
+    let threads =
+        agent_panel
+            .conversation_views()
+            .into_iter()
+            .filter_map(move |conversation_view| {
+                let is_waiting_for_input = conversation_view
+                    .read(cx)
+                    .root_thread_is_waiting_for_input(cx);
+                let conversation_thread_id = conversation_view.read(cx).parent_id();
+                let thread_view = conversation_view.read(cx).root_thread_view()?;
+                let thread_view_ref = thread_view.read(cx);
+                let thread = thread_view_ref.thread.read(cx);
 
-            let icon = thread_view_ref.agent_icon;
-            let icon_from_external_svg = thread_view_ref.agent_icon_from_external_svg.clone();
-            let title = thread
-                .title()
-                .unwrap_or_else(|| DEFAULT_THREAD_TITLE.into());
-            let is_title_generating = thread_view_ref
-                .as_native_thread(cx)
-                .is_some_and(|native_thread| native_thread.read(cx).is_generating_title());
-            let session_id = thread.session_id().clone();
-            let is_background = agent_panel.is_retained_thread(&conversation_thread_id);
+                let icon = thread_view_ref.agent_icon;
+                let icon_from_external_svg = thread_view_ref.agent_icon_from_external_svg.clone();
+                let title = thread
+                    .title()
+                    .unwrap_or_else(|| DEFAULT_THREAD_TITLE.into());
+                let is_title_generating = thread_view_ref
+                    .as_native_thread(cx)
+                    .is_some_and(|native_thread| native_thread.read(cx).is_generating_title());
+                let session_id = thread.session_id().clone();
+                let is_background = agent_panel.is_retained_thread(&conversation_thread_id);
 
-            let status = if is_waiting_for_input {
-                AgentThreadStatus::WaitingForConfirmation
-            } else if thread.had_error() {
-                AgentThreadStatus::Error
-            } else {
-                match thread.status() {
-                    ThreadStatus::Unconfirmed => AgentThreadStatus::Unconfirmed,
-                    ThreadStatus::Generating => AgentThreadStatus::Running,
-                    ThreadStatus::Idle => AgentThreadStatus::Completed,
-                }
-            };
+                let status = if is_waiting_for_input {
+                    AgentThreadStatus::WaitingForConfirmation
+                } else if thread.had_error() {
+                    AgentThreadStatus::Error
+                } else {
+                    match thread.status() {
+                        ThreadStatus::Unconfirmed => AgentThreadStatus::Unconfirmed,
+                        ThreadStatus::Generating => AgentThreadStatus::Running,
+                        ThreadStatus::Idle => AgentThreadStatus::Completed,
+                    }
+                };
 
-            let diff_stats = thread.action_log().read(cx).diff_stats(cx);
-            let matches_request = !request_query.is_empty()
-                && thread
-                    .entries()
-                    .iter()
-                    .filter_map(|entry| entry.user_message())
-                    .flat_map(|message| message.content.source_blocks())
-                    .any(|block| match block {
-                        acp::ContentBlock::Text(text) => {
-                            text.text.to_lowercase().contains(request_query)
-                        }
-                        _ => false,
-                    });
+                let diff_stats = thread.action_log().read(cx).diff_stats(cx);
+                let matches_request = !request_query.is_empty()
+                    && thread
+                        .entries()
+                        .iter()
+                        .filter_map(|entry| entry.user_message())
+                        .flat_map(|message| message.content.source_blocks())
+                        .any(|block| match block {
+                            acp::ContentBlock::Text(text) => {
+                                text.text.to_lowercase().contains(request_query)
+                            }
+                            _ => false,
+                        });
 
-            Some(ActiveThreadInfo {
-                session_id,
-                title,
-                matches_request,
-                status,
-                icon,
-                icon_from_external_svg,
-                is_background,
-                is_title_generating,
-                diff_stats,
-            })
-        });
+                Some(ActiveThreadInfo {
+                    session_id,
+                    title,
+                    matches_request,
+                    status,
+                    icon,
+                    icon_from_external_svg,
+                    is_background,
+                    is_title_generating,
+                    diff_stats,
+                })
+            });
 
     Some(threads).into_iter().flatten()
 }
