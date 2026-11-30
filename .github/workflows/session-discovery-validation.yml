@@ -25,6 +25,13 @@ jobs:
           ref: ${{ inputs.source_ref || 'feat/agent-thread-request-discovery' }}
       - name: Record source commit
         run: git log -1 --format=%H
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: sidebar-ubuntu-24.04-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - name: Install Linux build dependencies
         run: ./script/linux
       - name: Check sidebar formatting
@@ -33,6 +40,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo test --locked -p sidebar --lib sidebar_tests::test_search
       - name: Test working and waiting filter
+        if: ${{ !cancelled() }}
         run: cargo test --locked -p sidebar --lib sidebar_tests::test_working_filter
       - name: Check tracked file hygiene
         run: git diff --exit-code
