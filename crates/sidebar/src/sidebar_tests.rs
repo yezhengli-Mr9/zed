@@ -6084,12 +6084,12 @@ async fn test_working_filter_preserves_collapsed_groups(cx: &mut TestAppContext)
     let running_thread = panel.read_with(cx, |panel, cx| panel.active_agent_thread(cx).unwrap());
 
     let idle_connection = StubAgentConnection::new();
-    idle_connection.set_next_prompt_updates(vec![acp_v1::SessionUpdate::AgentMessageChunk(
-        acp_v1::ContentChunk::new("Done".into()),
-    )]);
-    open_thread_with_connection(&panel, idle_connection, cx);
+    open_thread_with_connection(&panel, idle_connection.clone(), cx);
     send_message(&panel, cx);
-    save_test_thread_metadata(&active_session_id(&panel, cx), &project, cx).await;
+    let idle_session = active_session_id(&panel, cx);
+    idle_connection.end_turn(idle_session.clone(), acp_v1::StopReason::EndTurn);
+    cx.run_until_parked();
+    save_test_thread_metadata(&idle_session, &project, cx).await;
     save_named_thread_metadata("unloaded", "Saved thread", &project, cx).await;
     panel
         .update_in(cx, |panel, window, cx| {
