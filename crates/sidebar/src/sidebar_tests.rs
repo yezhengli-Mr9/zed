@@ -6012,6 +6012,132 @@ fn type_in_search(sidebar: &Entity<Sidebar>, query: &str, cx: &mut gpui::VisualT
 }
 
 #[gpui::test]
+async fn test_search_matches_loaded_user_requests(cx: &mut TestAppContext) {
+    let project = init_test_project_with_agent_panel("/my-project", cx).await;
+    let (multi_workspace, cx) =
+        cx.add_window_view(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
+    let (sidebar, panel) = setup_sidebar_with_agent_panel(&multi_workspace, cx);
+    let connection = StubAgentConnection::new();
+    open_thread_with_connection(&panel, connection.clone(), cx);
+    let view = panel.read_with(cx, |panel, cx| panel.active_thread_view(cx).unwrap());
+    view.update_in(cx, |view, window, cx| {
+        view.message_editor.update(cx, |editor, cx| {
+            editor.set_text("Investigate WI-123[core]", window, cx);
+        });
+        view.send(window, cx);
+    });
+    cx.run_until_parked();
+
+    let session_id = active_session_id(&panel, cx);
+    save_test_thread_metadata(&session_id, &project, cx).await;
+    let thread = panel.read_with(cx, |panel, cx| panel.active_agent_thread(cx).unwrap());
+    thread.update(cx, |thread, cx| {
+        thread.set_title("Generic task".into(), cx).detach();
+    });
+    cx.update(|_, cx| {
+        connection.send_update(
+            session_id.clone(),
+            acp_v1::SessionUpdate::AgentMessageChunk(acp_v1::ContentChunk::new(
+                "assistant-only-456".into(),
+            )),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+
+    for query in ["wi-123[core]", " WI-123[CORE] "] {
+        type_in_search(&sidebar, query, cx);
+        assert_eq!(
+            visible_entries_as_strings(&sidebar, cx),
+            vec!["v [my-project]", "  Generic task * (running)  <== selected"]
+        );
+    }
+    for query in ["WI-123.*", "assistant-only-456"] {
+        type_in_search(&sidebar, query, cx);
+        assert!(visible_entries_as_strings(&sidebar, cx).is_empty());
+    }
+
+    type_in_search(&sidebar, "wi-123[core]", cx);
+    sidebar.update(cx, |sidebar, cx| sidebar.toggle_in_progress_only(cx));
+    cx.run_until_parked();
+    assert_eq!(visible_entries_as_strings(&sidebar, cx).len(), 2);
+
+    connection.end_turn(session_id, acp_v1::StopReason::EndTurn);
+    cx.run_until_parked();
+    assert!(visible_entries_as_strings(&sidebar, cx).is_empty());
+
+    sidebar.update(cx, |sidebar, cx| sidebar.toggle_in_progress_only(cx));
+    cx.run_until_parked();
+    assert_eq!(visible_entries_as_strings(&sidebar, cx).len(), 2);
+}
+
+#[gpui::test]
+async fn test_working_filter_preserves_collapsed_groups(cx: &mut TestAppContext) {
+    let project = init_test_project_with_agent_panel("/my-project", cx).await;
+    let (multi_workspace, cx) =
+        cx.add_window_view(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
+    let (sidebar, panel) = setup_sidebar_with_agent_panel(&multi_workspace, cx);
+    open_thread_with_connection(&panel, StubAgentConnection::new(), cx);
+    send_message(&panel, cx);
+    let running_session = active_session_id(&panel, cx);
+    save_test_thread_metadata(&running_session, &project, cx).await;
+    let running_thread = panel.read_with(cx, |panel, cx| panel.active_agent_thread(cx).unwrap());
+
+    let idle_connection = StubAgentConnection::new();
+    idle_connection.set_next_prompt_updates(vec![acp_v1::SessionUpdate::AgentMessageChunk(
+        acp_v1::ContentChunk::new("Done".into()),
+    )]);
+    open_thread_with_connection(&panel, idle_connection, cx);
+    send_message(&panel, cx);
+    save_test_thread_metadata(&active_session_id(&panel, cx), &project, cx).await;
+    save_named_thread_metadata("unloaded", "Saved thread", &project, cx).await;
+    panel
+        .update_in(cx, |panel, window, cx| {
+            panel.insert_test_terminal("Build", true, window, cx)
+        })
+        .expect("test terminal");
+    cx.run_until_parked();
+
+    focus_sidebar(&sidebar, cx);
+    sidebar.update(cx, |sidebar, _cx| sidebar.selection = Some(0));
+    cx.dispatch_action(SelectParent);
+    cx.run_until_parked();
+    assert_eq!(visible_entries_as_strings(&sidebar, cx).len(), 1);
+
+    sidebar.update(cx, |sidebar, cx| sidebar.toggle_in_progress_only(cx));
+    cx.run_until_parked();
+    sidebar.read_with(cx, |sidebar, _cx| {
+        assert_eq!(sidebar.contents.entries.len(), 2);
+        assert!(matches!(
+            &sidebar.contents.entries[1],
+            ListEntry::Thread(thread)
+                if thread.metadata.session_id.as_ref() == Some(&running_session)
+                    && thread.status == AgentThreadStatus::Running
+        ));
+    });
+
+    request_test_tool_authorization(&running_thread, "tool", "allow", cx);
+    sidebar.read_with(cx, |sidebar, _cx| {
+        assert!(matches!(
+            &sidebar.contents.entries[1],
+            ListEntry::Thread(thread)
+                if thread.status == AgentThreadStatus::WaitingForConfirmation
+        ));
+    });
+    type_in_search(&sidebar, "my-project", cx);
+    assert_eq!(visible_entries_as_strings(&sidebar, cx).len(), 2);
+    type_in_search(&sidebar, "missing", cx);
+    assert!(visible_entries_as_strings(&sidebar, cx).is_empty());
+    type_in_search(&sidebar, "", cx);
+
+    sidebar.update(cx, |sidebar, cx| sidebar.toggle_in_progress_only(cx));
+    cx.run_until_parked();
+    let entries = visible_entries_as_strings(&sidebar, cx);
+    assert_eq!(entries.len(), 1);
+    assert!(entries[0].starts_with("> [my-project]"));
+}
+
+#[gpui::test]
 async fn test_search_narrows_visible_threads_to_matches(cx: &mut TestAppContext) {
     let project = init_test_project("/my-project", cx).await;
     let (multi_workspace, cx) =

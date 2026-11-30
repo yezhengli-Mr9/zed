@@ -19,6 +19,10 @@ Terminal Threads also appear as entries in the sidebar alongside agent threads, 
 
 To focus the sidebar without toggling it, use {#kb multi_workspace::FocusWorkspaceSidebar}. To search your threads, press {#kb agents_sidebar::FocusSidebarFilter} while the sidebar is focused.
 
+Sidebar search also matches literal, case-insensitive text in loaded user messages, such as a work-item ID, without opening saved threads. Titles, project names, and worktree names retain their existing fuzzy matching. Unloaded conversations, agent responses, attachments, and Terminal Thread contents are not searched.
+
+Use the filter button beside the search field to show **Working or Waiting Only**. It includes running agent threads and threads awaiting permission or input, including a parent waiting on a subagent. It excludes idle threads, unknown states, and Terminal Threads. Combine it with search to narrow ongoing work by project or request text. Matching project groups are expanded temporarily; disabling the filters restores their saved expansion state.
+
 To change the sidebar’s position, open the Settings Editor and search for “Threads Sidebar Position”, which writes `agent.threads_sidebar.position`. To change its default width, search for “Threads Sidebar Default Width”. See [`agent.threads_sidebar.default_width`](../reference/all-settings.md#agent-threads-sidebar-default-width) for values and a configuration example.
 
 Drag the divider to resize the sidebar. Changing the default width updates even a manually resized sidebar. Double-click the divider to return to the configured width.

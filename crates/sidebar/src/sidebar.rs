@@ -208,6 +208,7 @@ impl ActiveEntry {
 struct ActiveThreadInfo {
     session_id: acp::SessionId,
     title: SharedString,
+    matches_request: bool,
     status: AgentThreadStatus,
     icon: IconName,
     icon_from_external_svg: Option<SharedString>,
@@ -928,6 +929,7 @@ pub struct Sidebar {
     width_set_by_user: bool,
     focus_handle: FocusHandle,
     filter_editor: Entity<Editor>,
+    in_progress_only: bool,
     rename_editor: Entity<Editor>,
     list_state: ListState,
     contents: SidebarContents,
@@ -1095,6 +1097,7 @@ impl Sidebar {
             width_set_by_user: false,
             focus_handle,
             filter_editor,
+            in_progress_only: false,
             rename_editor,
             list_state: ListState::new(0, gpui::ListAlignment::Top, px(1000.)),
             contents: SidebarContents::default(),
@@ -1581,6 +1584,7 @@ impl Sidebar {
             .map(|ws| ws.read(cx).project().read(cx).agent_server_store().clone());
 
         let query = self.filter_editor.read(cx).text(cx);
+        let request_query = query.trim().to_lowercase();
 
         let previous = mem::take(&mut self.contents);
 
@@ -1770,7 +1774,7 @@ impl Sidebar {
             let label = group_key.display_name(&path_detail_map);
 
             let is_collapsed = self.is_group_collapsed(group_key, cx);
-            let should_load_threads = !is_collapsed || !query.is_empty();
+            let should_load_threads = !is_collapsed || self.has_filter(cx);
 
             let is_active = active_workspace
                 .as_ref()
@@ -1779,9 +1783,10 @@ impl Sidebar {
             // Collect live thread infos from all workspaces in this group.
             let live_infos = group_workspaces
                 .iter()
-                .flat_map(|ws| all_thread_infos_for_workspace(ws, cx));
+                .flat_map(|ws| all_thread_infos_for_workspace(ws, &request_query, cx));
 
             let mut threads: Vec<Arc<ThreadEntry>> = Vec::new();
+            let mut request_matches = HashSet::new();
             let mut has_running_threads = false;
             let mut waiting_thread_count: usize = 0;
             let group_host = group_key.host();
@@ -1935,6 +1940,9 @@ impl Sidebar {
                 let mut live_info_by_session: HashMap<acp::SessionId, ActiveThreadInfo> =
                     HashMap::new();
                 for info in live_infos {
+                    if info.matches_request {
+                        request_matches.insert(info.session_id.clone());
+                    }
                     if info.status == AgentThreadStatus::Running {
                         has_running_threads = true;
                     }
@@ -2023,6 +2031,17 @@ impl Sidebar {
                 }
             }
 
+            if self.in_progress_only {
+                current_thread_ids.extend(threads.iter().map(|thread| thread.metadata.thread_id));
+                threads.retain(|thread| {
+                    matches!(
+                        thread.status,
+                        AgentThreadStatus::Running | AgentThreadStatus::WaitingForConfirmation
+                    )
+                });
+                terminals.clear();
+            }
+
             let has_visible_rows = !threads.is_empty() || !terminals.is_empty();
             let has_stored_thread_rows = !should_load_threads && !has_visible_rows && {
                 let store = ThreadMetadataStore::global(cx).read(cx);
@@ -2041,7 +2060,7 @@ impl Sidebar {
             };
             let has_threads = has_visible_rows || has_stored_thread_rows;
 
-            if !query.is_empty() {
+            if self.has_filter(cx) {
                 let workspace_highlight_positions =
                     fuzzy_match_positions(&query, &label).unwrap_or_default();
                 let workspace_matched = !workspace_highlight_positions.is_empty();
@@ -2065,9 +2084,15 @@ impl Sidebar {
                             }
                         }
                     }
-                    if workspace_matched
+                    if query.is_empty()
+                        || workspace_matched
                         || !thread.highlight_positions.is_empty()
                         || worktree_matched
+                        || thread
+                            .metadata
+                            .session_id
+                            .as_ref()
+                            .is_some_and(|session_id| request_matches.contains(session_id))
                     {
                         matched_threads.push(thread);
                     }
@@ -2097,7 +2122,9 @@ impl Sidebar {
                     }
                 }
 
-                if matched_threads.is_empty() && matched_terminals.is_empty() && !workspace_matched
+                if matched_threads.is_empty()
+                    && matched_terminals.is_empty()
+                    && (!workspace_matched || self.in_progress_only)
                 {
                     continue;
                 }
@@ -2505,7 +2532,7 @@ impl Sidebar {
     ) -> AnyElement {
         let host = key.host();
 
-        let has_filter = self.has_filter_query(cx);
+        let has_filter = self.has_filter(cx);
 
         let id_prefix = if is_sticky { "sticky-" } else { "" };
         let id = SharedString::from(format!("{id_prefix}project-header-{ix}"));
@@ -2690,7 +2717,7 @@ impl Sidebar {
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                     if event.modifiers().secondary(cx) {
                         this.activate_or_open_workspace_for_group(&key_for_focus, window, cx);
-                    } else if !this.has_filter_query(cx) {
+                    } else if !this.has_filter(cx) {
                         this.toggle_collapse(&key_for_toggle, window, cx);
                     }
                 }),
@@ -2743,7 +2770,7 @@ impl Sidebar {
             SharedString::from(format!("{id_prefix}project-header-new-thread-{ix}")),
             IconName::Plus,
         )
-        .when(!is_menu_open && !self.has_filter_query(cx), |button| {
+        .when(!is_menu_open && !self.has_filter(cx), |button| {
             let color = cx.theme().colors();
             button
                 .hover_background(color.element_background)
@@ -3084,7 +3111,7 @@ impl Sidebar {
             .with_handle(menu_handle)
             .trigger(
                 IconButton::new(trigger_id, IconName::Ellipsis)
-                    .when(!is_menu_open && !self.has_filter_query(cx), |button| {
+                    .when(!is_menu_open && !self.has_filter(cx), |button| {
                         let color = cx.theme().colors();
                         button
                             .hover_background(color.element_background)
@@ -3649,6 +3676,17 @@ impl Sidebar {
 
     fn has_filter_query(&self, cx: &App) -> bool {
         !self.filter_editor.read(cx).text(cx).is_empty()
+    }
+
+    fn has_filter(&self, cx: &App) -> bool {
+        self.in_progress_only || self.has_filter_query(cx)
+    }
+
+    fn toggle_in_progress_only(&mut self, cx: &mut Context<Self>) {
+        self.in_progress_only = !self.in_progress_only;
+        self.selection = None;
+        self.schedule_update_entries(true, cx);
+        cx.notify();
     }
 
     fn start_renaming_entry(
@@ -6953,6 +6991,7 @@ impl Sidebar {
 
     fn render_filter_input(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
+            .id("sidebar-filter-input")
             .min_w_0()
             .flex_1()
             .capture_action(
@@ -6961,6 +7000,9 @@ impl Sidebar {
                 }),
             )
             .child(self.filter_editor.clone())
+            .tooltip(Tooltip::text(
+                "Search titles, projects, worktrees, and loaded user messages",
+            ))
     }
 
     fn render_recent_projects_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -7556,6 +7598,8 @@ impl Sidebar {
         let has_query = self.has_filter_query(cx);
         let message = if has_query {
             "No threads match your search."
+        } else if self.in_progress_only {
+            "No working or waiting threads."
         } else {
             "No threads yet"
         };
@@ -7666,6 +7710,19 @@ impl Sidebar {
                             ),
                     )
                     .child(self.render_filter_input(cx))
+                    .child(
+                        IconButton::new("working-or-waiting-filter", IconName::Filter)
+                            .icon_size(IconSize::Small)
+                            .toggle_state(self.in_progress_only)
+                            .tooltip(Tooltip::text(if self.in_progress_only {
+                                "Show All Threads"
+                            } else {
+                                "Working or Waiting Only"
+                            }))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.toggle_in_progress_only(cx);
+                            })),
+                    )
                     .child(
                         h_flex()
                             .gap_1()
@@ -8386,6 +8443,7 @@ impl Render for Sidebar {
 
 fn all_thread_infos_for_workspace(
     workspace: &Entity<Workspace>,
+    request_query: &str,
     cx: &App,
 ) -> impl Iterator<Item = ActiveThreadInfo> {
     let Some(agent_panel) = workspace.read(cx).panel::<AgentPanel>(cx) else {
@@ -8395,7 +8453,7 @@ fn all_thread_infos_for_workspace(
     let threads = agent_panel
         .conversation_views()
         .into_iter()
-        .filter_map(|conversation_view| {
+        .filter_map(move |conversation_view| {
             let is_waiting_for_input = conversation_view
                 .read(cx)
                 .root_thread_is_waiting_for_input(cx);
@@ -8428,10 +8486,23 @@ fn all_thread_infos_for_workspace(
             };
 
             let diff_stats = thread.action_log().read(cx).diff_stats(cx);
+            let matches_request = !request_query.is_empty()
+                && thread
+                    .entries()
+                    .iter()
+                    .filter_map(|entry| entry.user_message())
+                    .flat_map(|message| message.content.source_blocks())
+                    .any(|block| match block {
+                        acp::ContentBlock::Text(text) => {
+                            text.text.to_lowercase().contains(request_query)
+                        }
+                        _ => false,
+                    });
 
             Some(ActiveThreadInfo {
                 session_id,
                 title,
+                matches_request,
                 status,
                 icon,
                 icon_from_external_svg,
