@@ -26,6 +26,7 @@ jobs:
       - name: Record source commit
         run: git log -1 --format=%H
       - uses: actions/cache@v4
+        id: cargo-cache
         with:
           path: |
             ~/.cargo/registry
@@ -44,3 +45,11 @@ jobs:
         run: cargo test --locked -p sidebar --lib sidebar_tests::test_working_filter
       - name: Check tracked file hygiene
         run: git diff --exit-code
+      - uses: actions/cache/save@v4
+        if: ${{ !cancelled() && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
